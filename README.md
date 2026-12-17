@@ -88,6 +88,8 @@ See the `docs/` folder:
 
 ## Acknowledgements and citations
 
+Software developed by [Mattia Marzi](https://mattiamarzi.github.io/).
+
 TRIDENT builds on and extends maximum-entropy methods for bipartite networks and statistically validated projections.
 
 If you use TRIDENT, please also consider citing the reference BiCM implementation and the following foundational works:
