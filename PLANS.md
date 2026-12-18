@@ -26,3 +26,15 @@ Progress: input files matched the reviewed PR exactly. Existing files backed
 up before restoring prepared changes. All 96 tests passed against both source
 and the rebuilt wheel installed in a separate environment. The sdist and wheel
 passed twine check. Source publication to GitHub is the final remaining step.
+
+## 2026-12-18 | Package distribution
+
+Verify main and distribute the same 0.2.1 implementation through PyPI and
+the local source directory. Preserve solver semantics, tests and release
+metadata. Update README.md and docs/usage.md, compare the local baseline,
+test both source and wheel, check the artifacts, then verify the public
+installation. Keep publication separate from build success. The release
+requires an authenticated PyPI publisher.
+
+Progress: the baseline matched 8293d76. The source and rebuilt wheel each
+passed 115 tests. Both distributions passed strict metadata checks.

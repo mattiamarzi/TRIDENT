@@ -15,19 +15,10 @@ TRIDENT implements a maximum-entropy validation pipeline:
 The methodology is described in the companion preprint
 *Signatures of higher-order cooperation/coordination in the human brain*.
 
-## Version 0.2.1
-
-Both solvers restore empty and saturated margins and check convergence
-before returning a fit. BiPLOM checks the mean-field overlap as well as both
-degree sequences. Invalid inputs raise `ValueError` and unsuccessful fits
-raise `RuntimeError`. Exact tails use direct convolution. For reproducible
-analyses, record the version, solver tolerances, tail method, correction and
-test family. See [usage](docs/usage.md) and [model assumptions](docs/math.md).
-
 ## Installation
 
 ```bash
-pip install "trident-validator @ git+https://github.com/mattiamarzi/TRIDENT.git@main"
+pip install trident-validator
 ```
 
 For development:

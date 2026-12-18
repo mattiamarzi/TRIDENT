@@ -3,7 +3,7 @@
 This page assumes TRIDENT is installed as
 
 ```bash
-pip install "trident-validator @ git+https://github.com/mattiamarzi/TRIDENT.git@main"
+pip install trident-validator
 ```
 
 TRIDENT expects a binary bipartite biadjacency matrix $A$ of shape $(N, M)$.

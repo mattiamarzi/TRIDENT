@@ -50,3 +50,17 @@
 - Limitations: all 199 HCP scans, full empirical BiPLOM refitting, manuscript,
   notebook execution, Python 3.11/3.12 and Linux/Windows remain unverified.
   No PyPI upload was performed as part of source preparation.
+
+## 2026-12-18 | Verify the distribution against e5f7a7d
+
+- Removed the version-specific README section and changed both installation
+  examples to the distribution name. No runtime or dependency changes.
+- The installed main snapshot passed 115 tests on Python 3.12. Compared
+  50 heterogeneous PMFs to SciPy (seed 42, rtol 1e-10, atol 0).
+- On notebooks/test_dataset.txt (116 by 2396), BH at 0.05 selected
+  1851 pairs and 21800 triplets with normal tails, 1843 and 21182 with RNA.
+  The maximum absolute BiPLOM overlap residual was below 1e-11.
+  These checks do not establish calibration across the HCP cohort.
+- Built wheel and sdist with python -m build --no-isolation. Both passed
+  twine check --strict. All 115 tests passed from src and from the installed
+  wheel. Index availability must be checked separately after upload.
