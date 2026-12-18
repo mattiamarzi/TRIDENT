@@ -11,7 +11,7 @@ of each country triplet (i, j, k) under several approximations:
     • "poisson" :  S ≈ Poisson(μ)
     • "normal"  :  CLT with inclusive upper-tail continuity correction
     • "rna"     :  refined normal approx. (skewness correction)
-    • "poibin"  :  exact Poisson–binomial via FFT  (recommended)
+    • "poibin"  :  exact Poisson–binomial via convolution  (recommended)
 
 Crucially, we enumerate **all** unordered triplets i<j<k, even if their
 observed count is zero, to align with classical multiple-testing setups.
@@ -34,98 +34,14 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 import numpy as np
 import pandas as pd
 from tqdm.auto import tqdm
-from scipy.stats import poisson, norm, binom
+from scipy.stats import poisson, norm
 
 from . import _vectorized as _vec
 
-# =============================================================================
-# FFT-based Poisson–binomial (exact)  — stable and fast
-# =============================================================================
-class PoiBin:
-    """
-    Exact Poisson–binomial with FFT (Hong, 2013 style).
-
-    Parameters
-    ----------
-    p : 1D array-like of float
-        Success probabilities for independent Bernoulli summands.
-
-    Notes
-    -----
-    - pmf_list[k] stores P[S = k] for k = 0..n.
-    - cdf_list[k] stores P[S ≤ k] for k = 0..n.
-    - pval(k) returns the **upper tail** P[S ≥ k].
-    - Falls back to Binomial(n, p0) when all probabilities are equal.
-    """
-    def __init__(self, p):
-        self.p = np.asarray(p, dtype=float)
-        self.n = self.p.size
-        self._check_prob()
-        self.omega = 2 * np.pi / (self.n + 1)
-        self.pmf_list = self._pmf_fft()
-        self.cdf_list = np.cumsum(self.pmf_list)
-
-    # ----- public API -------------------------------------------------
-    def pmf(self, k: int) -> float:
-        self._check_k(k)
-        return float(self.pmf_list[k])
-
-    def cdf(self, k: int) -> float:
-        self._check_k(k)
-        return float(self.cdf_list[k])
-
-    def pval(self, k: int) -> float:
-        """
-        Upper tail (right-tail) p-value: P[S ≥ k].
-        """
-        if k <= 0:
-            return 1.0
-        # equal-probability shortcut → Binomial SF (stable)
-        if np.allclose(self.p, self.p[0]):
-            return float(binom.sf(k - 1, self.n, float(self.p[0])))
-        return float(1.0 - self.cdf_list[k - 1])
-
-    # ----- internals --------------------------------------------------
-    def _pmf_fft(self):
-        n = self.n
-        chi = np.empty(n + 1, dtype=np.complex128)
-        half = (n + 1) // 2
-
-        # First half (l = 0..half), magnitude via log-abs for stability,
-        # phase via sum of angles.
-        for l in range(0, half + 1):
-            z       = 1 - self.p + self.p * np.exp(1j * self.omega * l)
-            abs_log = np.log(np.abs(z)).sum()
-            phase   = np.angle(z).sum()
-            chi[l]  = np.exp(abs_log) * (np.cos(phase) + 1j * np.sin(phase))
-
-        # Mirror the remainder by conjugate symmetry
-        chi[half + 1:] = np.conjugate(chi[1:n - half + 1][::-1])
-
-        chi /= (n + 1)
-        pmf = np.fft.fft(chi).real
-
-        # Numerical guards
-        pmf[pmf < 0] = 0.0
-        s = pmf.sum()
-        if not np.isclose(s, 1.0):
-            pmf /= s
-        return pmf
-
-    def _check_k(self, k):
-        if not (isinstance(k, (int, np.integer)) and 0 <= k <= self.n):
-            raise ValueError("k must be an integer in [0, n].")
-
-    def _check_prob(self):
-        if self.p.ndim != 1:
-            raise ValueError("p must be 1D.")
-        if np.any(self.p < 0) or np.any(self.p > 1):
-            raise ValueError("probabilities must lie in [0, 1].")
+from .._checks import binary_matrix, probabilities
+from ._poibin import PoiBin
 
 
-# =============================================================================
-# Utilities
-# =============================================================================
 def _adj_from_matrix(A: np.ndarray) -> list[set[int]]:
     """
     Row adjacency list (countries → set of products).
@@ -209,10 +125,8 @@ def _worker(task: tuple[int, int, int]):
             return i, j, k, (1.0 if v_obs <= mu else 0.0)
         gamma   = float((var_arr * (1.0 - 2.0 * probs)).sum() / (sigma ** 3))
         z       = (v_obs - 0.5 - mu) / sigma
-        # First get CDF with skewness correction, then convert to upper tail
-        cdf = float(norm.cdf(z) + gamma * (1.0 - z**2) * norm.pdf(z) / 6.0)
-        cdf = min(max(cdf, 0.0), 1.0)
-        return i, j, k, 1.0 - cdf
+        tail = norm.sf(z) + gamma * (z**2 - 1.0) * norm.pdf(z) / 6.0
+        return i, j, k, float(np.clip(tail, 0.0, 1.0))
 
     if _method == "poibin":
         # Exact Poisson–binomial tail P{S ≥ v_obs}
@@ -250,17 +164,14 @@ class TripletValidator:
                  progress: bool = True,
                  include_absent: bool = True):
 
-        self.A        = (A > 0).astype(np.uint8)
-        self.P        = np.asarray(P, dtype=float)
+        self.A        = binary_matrix(A)
+        self.P        = probabilities(P).copy()
         self.n_jobs   = max(1, (os.cpu_count() if n_jobs == -1 else int(n_jobs)))
         self.progress = bool(progress)
 
         # Basic checks
         if self.A.shape != self.P.shape:
             raise ValueError("A and P must have the same shape (N x M).")
-        if self.P.min() < 0.0 or self.P.max() > 1.0:
-            raise ValueError("P must contain probabilities in [0, 1].")
-
         # Observed counts & adjacency
         self.adj    = _adj_from_matrix(self.A)
         self.counts = _vec.triplet_counts(self.A, include_absent=include_absent)   # = _triplet_counts(self.adj, ...)
@@ -287,6 +198,7 @@ class TripletValidator:
         pvals : dict
             Nested dict pvals[i][j][k] = p-value for i<j<k.
         """
+        probabilities(self.P)
         if _vec.resolve_engine(method, engine) == "vectorized":
             p = _vec.pvalues(*_vec.triplet_moments(self.A, self.P), method)
             return _vec.nest_triplets(p, self.A.shape[0], self.counts)
@@ -329,8 +241,9 @@ class TripletValidator:
             - bonferroni : α / m
             - fdr (BH)   : largest p_k with p_(k) ≤ (k/m) α
         """
-        p = np.asarray(pvals, dtype=float)
-        p = p[np.isfinite(p)]
+        p = probabilities(pvals).copy()
+        if not 0 < alpha <= 1:
+            raise ValueError("alpha must be in (0, 1].")
         m = p.size
         if m == 0:
             return 0.0
@@ -364,10 +277,14 @@ class TripletValidator:
         for i in pvals_dict:
             for j in pvals_dict[i]:
                 for k, p in pvals_dict[i][j].items():
-                    if p is None or not np.isfinite(p):
-                        continue
+                    if p is None:
+                        raise ValueError("Missing p-value.")
                     rec.append((i, j, k, float(p)))
 
+        if not 0 < alpha <= 1 or method not in ("global", "bonferroni", "fdr"):
+            raise ValueError("Invalid significance level or correction method.")
+        if names is not None and len(names) != self.A.shape[0]:
+            raise ValueError("Provide one name per row of A.")
         if not rec:
             return pd.DataFrame(columns=["i", "j", "k", "p"]), 0.0
 

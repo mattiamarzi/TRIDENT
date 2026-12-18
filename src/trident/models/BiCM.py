@@ -1,4 +1,4 @@
-"""trident.models.BiCM
+r"""trident.models.BiCM
 
 Implementation of the Bipartite Configuration Model (BiCM).
 
@@ -33,10 +33,12 @@ unit tests, examples, and moderate-size datasets.
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 
 import numpy as np
+
+from .._checks import binary_matrix, probabilities
+from ._boundary import boundary, interior, restore
 
 
 @dataclass(frozen=True)
@@ -67,7 +69,7 @@ def _solve_positive_root_bisect(
     tol: float,
     max_iter: int,
 ) -> float:
-    """Solve for $x \ge 0$ the equation $\sum_\alpha x y_\alpha/(1+x y_\alpha)=\text{target}$.
+    r"""Solve for $x \ge 0$ the equation $\sum_\alpha x y_\alpha/(1+x y_\alpha)=\text{target}$.
 
     The left-hand side is continuous and strictly increasing in $x$ for
     $y_\alpha \ge 0$, thus bisection provides a globally convergent scheme.
@@ -141,51 +143,57 @@ def bicm_solver(
         consumed by validators and user code.
     """
 
-    A = (np.asarray(A) > 0).astype(np.uint8)
-    n, m = A.shape
-    k_obs = A.sum(axis=1).astype(float)
-    h_obs = A.sum(axis=0).astype(float)
+    A = binary_matrix(A)
+    if not 0 < tol < 1 or min(max_outer_iter, max_bisect_iter) < 1:
+        raise ValueError("Invalid BiCM tolerance or iteration budget.")
+    k_obs, h_obs = A.sum(1, dtype=float), A.sum(0, dtype=float)
+    rows, cols = interior(A)
+    fixed = boundary(A, rows, cols)
+    x, y = np.zeros_like(k_obs), np.zeros_like(h_obs)
+    steps = 0
 
-    # Initialize positive parameters with small values proportional to degrees.
-    # This improves stability in sparse regimes.
-    x = np.clip(k_obs / max(1.0, float(m)), 1e-12, 1.0)
-    y = np.clip(h_obs / max(1.0, float(n)), 1e-12, 1.0)
-
-    # Alternating updates: solve each scalar constraint exactly given the other layer.
-    for _ in range(max_outer_iter):
-        x_old = x.copy()
-        y_old = y.copy()
-
-        for i in range(n):
-            x[i] = _solve_positive_root_bisect(
-                float(k_obs[i]),
-                y,
-                tol=tol,
-                max_iter=max_bisect_iter,
+    def update(targets, opposite):
+        """Solve once per degree class and restore the original ordering."""
+        values, inverse = np.unique(targets, return_inverse=True)
+        roots = [
+            _solve_positive_root_bisect(
+                d, opposite, tol=tol / 10, max_iter=max_bisect_iter
             )
+            for d in values
+        ]
+        return np.asarray(roots)[inverse]
 
-        for a in range(m):
-            y[a] = _solve_positive_root_bisect(
-                float(h_obs[a]),
-                x,
-                tol=tol,
-                max_iter=max_bisect_iter,
-            )
+    if rows.size:
+        core = A[np.ix_(rows, cols)]
+        k, h = core.sum(1, dtype=float), core.sum(0, dtype=float)
+        y[cols] = h / rows.size
+        for steps in range(1, max_outer_iter + 1):
+            x[rows] = update(k, y[cols])
+            y[cols] = update(h, x[rows])
+            block = _p_from_xy(x[rows], y[cols])
+            if (
+                np.max(abs(block.sum(1) - k) / k) <= tol
+                and np.max(abs(block.sum(0) - h) / h) <= tol
+            ):
+                break
 
-        # Convergence in parameters (scale-invariant diagnostics are delicate,
-        # so we use a relative criterion on the update itself).
-        dx = float(np.max(np.abs(x - x_old) / np.maximum(1.0, np.abs(x_old))))
-        dy = float(np.max(np.abs(y - y_old) / np.maximum(1.0, np.abs(y_old))))
-        if max(dx, dy) <= tol:
-            break
-
-    P = _p_from_xy(x, y)
+    P = probabilities(restore(_p_from_xy(x, y), fixed))
     k_exp = P.sum(axis=1)
     h_exp = P.sum(axis=0)
     L_obs = float(k_obs.sum())
     L_exp = float(k_exp.sum())
 
+    err_k = np.max(abs(k_exp - k_obs) / np.maximum(k_obs, 1))
+    err_h = np.max(abs(h_exp - h_obs) / np.maximum(h_obs, 1))
+    if max(err_k, err_h) > tol:
+        raise RuntimeError(
+            f"BiCM failed after {steps} steps (relative residuals {err_k}, {err_h})."
+        )
     res = dict(
+        fixed=fixed,
+        converged=True,
+        solver_steps=steps,
+        relative_residuals=dict(k=float(err_k), h=float(err_h)),
         x=x,
         y=y,
         k_obs=k_obs,
@@ -208,4 +216,4 @@ def probability_matrix_from_bicm(res_bicm: dict) -> np.ndarray:
         return np.asarray(res_bicm["P"], dtype=float)
     x = np.asarray(res_bicm["x"], dtype=float)
     y = np.asarray(res_bicm["y"], dtype=float)
-    return _p_from_xy(x, y)
+    return restore(_p_from_xy(x, y), res_bicm.get("fixed"))

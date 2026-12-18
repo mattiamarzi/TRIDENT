@@ -5,7 +5,7 @@ type: software
 authors:
   - family-names: "Marzi"
     given-names: "Mattia"
-version: "0.2.0"
+version: "0.2.1"
 license: "MIT"
 keywords:
   - bipartite networks

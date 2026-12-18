@@ -139,10 +139,7 @@ def loglikelihood_hessian_diag_IV(sol, args):
             t_ij = -xi - yj - hj * zi
 
             # p_ij = exp(t_ij) / (1 + exp(t_ij))
-            # g''(t_ij) = p_ij * (1 - p_ij)
-            exp_t = np.exp(t_ij)
-            denom = 1.0 + exp_t
-            p_ij = exp_t / denom
+            p_ij = logistic(t_ij)
             g2_ij = p_ij * (1.0 - p_ij)
 
             e = molt_k[i] * molt_h[j] * g2_ij

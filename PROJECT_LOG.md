@@ -1,5 +1,18 @@
 # Project log
 
+## 2026-12-18, version 0.2.1
+
+- Fit the BiPLOM-IV dual by grouping columns with equal observed degree.
+  Check both margins and mean-field overlaps on the reconstructed matrix.
+  Solve recursively constrained boundaries exactly in BiCM and BiPLOM.
+- Reject invalid observations, probability matrices and p-values.
+  Compute heterogeneous exact upper tails by positive convolution.
+- Compare the normal approximation at BH level 0.05 against commit 8293d76
+  on notebooks/test_dataset.txt (116 by 2396). All 1851 pair identities
+  and all 21800 triplet identities agree. This check covers one dataset.
+- Run 115 tests including deterministic margins, permutations, tiny tails,
+  incomplete fits, multiple-testing thresholds and invalid inputs.
+
 ## 2026-11-18 — Prepare version 0.2.0
 
 - Objective: publish the prepared source update and provide packages for updating

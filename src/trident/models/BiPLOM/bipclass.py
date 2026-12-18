@@ -276,8 +276,8 @@ class BipartiteGraph1:
         bicm_res = bicm_solver(self.biadjacency, return_probability_matrix=False)
         my_x = np.asarray(bicm_res["x"], dtype=float)
         my_y = np.asarray(bicm_res["y"], dtype=float)
-        rows_ok = np.intersect1d(self.nonfixed_rows,self.r_rows_ind)
-        cols_ok = np.intersect1d(self.nonfixed_cols,self.r_cols_ind)
+        rows_ok = self.nonfixed_rows[self.r_rows_ind]
+        cols_ok = self.nonfixed_cols[self.r_cols_ind]
         x0 = np.concatenate(( my_x[rows_ok], my_y[cols_ok], np.zeros(len(self.r_V_mot))+np.power((self.r_V_mot/self.n_edges)/(1-(self.r_V_mot/self.n_edges)),self.n_cols/self.n_edges) ))
 
         if self.V_mod == 5:
@@ -399,7 +399,7 @@ class BipartiteGraph1:
         setting the initial guess and setting the functions for the solver.
         The two parameters rows_deg and cols_deg are passed if there were some full or empty rows or columns.
         """
-        if ~self.is_reduced:
+        if not self.is_reduced:
             self.degree_reduction(rows_deg=rows_deg, cols_deg=cols_deg)  # if weighted rows_deg=rows_seq
         self._set_initial_guess()
 
@@ -486,7 +486,7 @@ class BipartiteGraph1:
             err_V = max(err_V,err_l)
 
 
-        max_err = np.max([err_rows, err_cols])
+        max_err = np.max([err_rows, err_cols, err_V])
         if max_err > 1e-1:
             # error = 1
             print('WARNING max rel degree error > 0.1')
@@ -700,7 +700,7 @@ class BipartiteGraph1:
         if eps is None:
             self.eps = 1e-8
         else:
-            self.eps = tol
+            self.eps = eps
         self.verbose = verbose
         self.linsearch = linsearch
         self.regularise = regularise
@@ -754,9 +754,30 @@ class BipartiteGraph1:
             self.V_mod = 4
         elif model == 'BiPLOM V':
             self.V_mod = 5
-        method = self.method
-        if method is None:
-            method = 'newton'
+        method = method or self.method or "newton"
+        if self.V_mod == 4 and self.biadjacency is not None and not light_mode:
+            from .BiPLOM import biplom_solver, probability_matrix_from_biplom
+
+            self.solution_converged = self.is_randomized = False
+            fit = biplom_solver(self.biadjacency, method=method, tol=tol, eps=eps,
+                                max_steps=max_steps, regularise=regularise,
+                                initial_guess=initial_guess, verbose=verbose,
+                                print_error=print_error)
+            self.avg_mat = probability_matrix_from_biplom(fit)
+            self.theta_x, self.theta_y, self.theta_V = (
+                fit["theta_x"], fit["theta_y"], fit["theta_v"]
+            )
+            with np.errstate(over="ignore"):
+                self.x = np.exp(-self.theta_x)
+                self.y = np.exp(-self.theta_y)
+                self.V = np.exp(-self.theta_V)
+            self.dict_x = {self.rows_dict[i]: x for i, x in enumerate(self.x)}
+            self.dict_y = {self.cols_dict[j]: y for j, y in enumerate(self.y)}
+            self.dict_V = {self.rows_dict[i]: v for i, v in enumerate(self.V)}
+            self.n_steps = fit["solver_steps"]
+            self.error = max(fit["residuals"].values())
+            self.solution_converged = self.is_randomized = True
+            return
         if not self.is_initialized:
             print('Graph is not initialized. I can\'t compute the BiCMLO.')
             return
@@ -862,6 +883,24 @@ class BipartiteGraph1:
         :returns: a dictionary containing as keys the nodes that form v-motifs with the
         considered node, and as values the corresponding p-values.
         """
+        if self.avg_mat is not None:
+            from ...validators.triplets import PoiBin
+            from ...validators._vectorized import pvalues
+
+            result = {}
+            for j, neighbors in self.v_adj_list[v_list_key].items():
+                result[j] = {}
+                for k, count in neighbors.items():
+                    q = self.avg_mat[[v_list_key, j, k]].prod(axis=0)
+                    if self.projection_method == "poibin":
+                        value = PoiBin(q).pval(int(count))
+                    else:
+                        w = q * (1 - q)
+                        value = pvalues(np.array([count]), np.array([q.sum()]),
+                                        np.array([w.sum()]), np.array([w @ (1 - 2*q)]),
+                                        self.projection_method)[0]
+                    result[j][k] = float(value)
+            return result
         node_xy = x[v_list_key] * y * np.power(self.V[v_list_key],self.cols_deg)
         temp_pvals_dict = {}
         for neighbor1 in self.v_adj_list[v_list_key].keys():

@@ -1,14 +1,14 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77.0.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "trident-validator"
-version = "0.2.0"
+version = "0.2.1"
 description = "TRIDENT, TRIadic DEtectioN via staTistical validation"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { file = "LICENSE" }
+license = "MIT"
 authors = [{ name = "Mattia Marzi" }]
 dependencies = [
   "numpy>=1.23",
@@ -30,8 +30,8 @@ speed = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/<YOUR-USER>/TRIDENT"
-Repository = "https://github.com/<YOUR-USER>/TRIDENT"
+Homepage = "https://github.com/mattiamarzi/TRIDENT"
+Repository = "https://github.com/mattiamarzi/TRIDENT"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

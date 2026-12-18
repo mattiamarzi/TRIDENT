@@ -3,7 +3,7 @@
 This page assumes TRIDENT is installed as
 
 ```bash
-pip install trident-validator
+pip install "trident-validator @ git+https://github.com/mattiamarzi/TRIDENT.git@main"
 ```
 
 TRIDENT expects a binary bipartite biadjacency matrix $A$ of shape $(N, M)$.
@@ -61,15 +61,13 @@ hypothesis testing through the `method` argument of `validate(...)`.
 
 Available options are:
 
-- `method="fdr"` (default, recommended):
-  applies the Benjamini–Hochberg false discovery rate control. This option is
-  generally preferred when validating a large number of interactions, as it
-  retains higher statistical power.
+- `method="fdr"` (default) applies the Benjamini-Hochberg procedure.
+- `method="bonferroni"` divides the significance level by the number of tests.
 
-- `method="bonferroni"`:
-  applies Bonferroni correction, controlling the family-wise error rate. This
-  option is more conservative and may severely reduce the number of validated
-  interactions in large systems.
+Keep `include_absent=True` to test the full family. Dropping zero counts
+changes the denominator and selects tests using the observed data. For
+sparse motifs, compare approximate tails with `poibin` before interpreting
+discoveries. See [the mathematical notes](math.md) for assumptions.
 
 Example:
 

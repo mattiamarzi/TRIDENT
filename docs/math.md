@@ -36,37 +36,36 @@ The Bipartite Partial Local Overlap Model (BiPLOM) augments the BiCM constraints
 controlling, for each node $i$ in the bottom layer, its aggregate tendency to
 co-activate with the rest of the layer.
 
-Rather than constraining the strict local overlap
-$V_i = \sum_{j \ne i} \sum_{\alpha} b_{i\alpha} b_{j\alpha}$,
-which leads to degeneracies and prevents convergence at finite size,
-BiPLOM enforces a softened, mean-field constraint on the quantity
+For a random graph let $h_\alpha = \sum_j b_{j\alpha}$ and
+$\tilde V_i=\sum_\alpha b_{i\alpha} h_\alpha$. BiPLOM-IV holds the column
+degree covariate at its observed value when fitting the overlap constraint.
 
 $$
-    \tilde V_i
-    \equiv \sum_{j} \sum_{\alpha} b_{i\alpha} b_{j\alpha}
-    = \sum_{\alpha} b_{i\alpha} h_\alpha,
+    \sum_\alpha p_{i\alpha} h_\alpha^* =
+    \sum_\alpha b_{i\alpha}^* h_\alpha^* = \tilde V_i^*.
 $$
 
-and requires
+For independent Bernoulli edges with fitted column sums $h_\alpha^*$,
+the diagonal term obeys $b_{i\alpha}^2=b_{i\alpha}$. Consequently,
 
 $$
-    \left\langle \tilde V_i \right\rangle = \tilde V_i^* \qquad \forall i.
+    \mathbb E[\tilde V_i]
+    = \sum_\alpha p_{i\alpha} h_\alpha^*
+      + \sum_\alpha p_{i\alpha}(1-p_{i\alpha})
+    = \tilde V_i^* + \mathrm{Var}(k_i).
 $$
 
-This approximation amounts to including the diagonal contribution ($j = i$) in
-the overlap term and avoids the collapse of degree fluctuations that would occur
-when enforcing the strict $j \ne i$ constraint.
-
-Under a mean-field approximation, the effective link probabilities can be written as
+On the free block the probabilities are
 
 $$
-    p_{i\alpha} = \frac{\exp\left(-\alpha_i - \beta_\alpha + \delta_i h_\alpha^*\right)}{1 + \exp\left(-\alpha_i - \beta_\alpha + \delta_i h_\alpha^*\right)}.
+    p_{i\alpha}=\mathrm{logistic}(-\theta_{x,i}-\theta_{y,\alpha}
+                                  -\theta_{v,i} h_\alpha^*).
 $$
 
-This parameterization ensures the simultaneous reproduction of the degree
-constraints and of the aggregate overlap $\tilde V_i$ in expectation.
-
-A detailed discussion of the origin of the $\tilde V_i$ constraint, its relation to the strict local overlap $V_i$, and the associated convergence properties of the solver is provided in the companion manuscript introducing BiPLOM.
+The convention with a positive coefficient uses $\delta_i=-\theta_{v,i}$.
+Empty and saturated margins fix all incident entries. Both solvers remove
+these recursively, then restore their exact values. Original column degrees
+remain the overlap covariates throughout the fit.
 
 ## Poisson-binomial distributions for motifs
 
@@ -106,7 +105,10 @@ When an exact Poisson-binomial evaluation is unnecessary or too expensive, TRIDE
   for the inclusive upper tail $\mathbb{P}(V \ge V^*)$.
 - **Refined normal**: a skewness-corrected Gaussian approximation.
 
-For the exact Poisson-binomial probability mass function, TRIDENT uses an FFT-based method.
+For the exact Poisson-binomial probability mass function, TRIDENT multiplies
+Bernoulli probability polynomials by direct convolution and sums the right
+tail. Equal probabilities admit a binomial survival function. Values below
+floating-point range can still underflow.
 
 The normal and refined-normal approximations include the probability mass at
 the observed integer count in their upper-tail boundary. A zero observed count
@@ -121,15 +123,12 @@ must therefore be corrected for multiple comparisons.
 
 TRIDENT implements the following correction procedures:
 
-- **Bonferroni correction**
-  Controls the family-wise error rate (FWER) by rescaling the significance level as $\alpha / m$, where $m$ is
-  the total number of tests. This approach is exact but extremely conservative when $m$ is large, often resulting
-  in a substantial loss of statistical power.
-
-- **False Discovery Rate (FDR)**
-  Implements the Benjamini–Hochberg procedure, controlling the expected fraction of false positives among
-  rejected hypotheses. FDR provides a more favorable balance between sensitivity and specificity in large-scale
-  screening problems and is therefore recommended as the default choice in most applications.
+- **Bonferroni** uses $\alpha/m$ and controls the family-wise error rate
+  for valid p-values under arbitrary dependence.
+- **Benjamini-Hochberg** uses the largest ordered p-value satisfying
+  $p_{(i)} \leq i\alpha/m$. Its usual FDR guarantee requires valid p-values
+  and independence or appropriate positive dependence. Shared nodes,
+  fitted null parameters and approximate tails warrant calibration checks.
 
 Corrections are applied independently for pairs and triplets, as they correspond to different null hypotheses
 (BiCM and BiPLOM, respectively) and involve different numbers of statistical tests.

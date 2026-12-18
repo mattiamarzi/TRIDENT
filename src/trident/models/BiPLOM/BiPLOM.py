@@ -1,160 +1,109 @@
-"""
-BiPOLOM.py
-==============================================
+"""Public BiPLOM-IV solver and probability reconstruction."""
 
-Public API
-----------
-biplom_solver(A, *, verbose=False, log_every=1000, **kwargs) -> dict
-probability_matrix_from_biplom(res) -> ndarray
-"""
-
-from __future__ import annotations
-
-from pathlib import Path
-from itertools import combinations
-try:
-    # Numba is used exclusively as a performance accelerator.
-    # The scientific correctness of the implementation does not rely on it.
-    from numba import njit  # type: ignore
-except Exception:  # pragma: no cover
-    def njit(*_args, **_kwargs):
-        """Fallback decorator used when numba is unavailable or broken."""
-
-        def _decorator(func):
-            return func
-
-        return _decorator
 import numpy as np
+from scipy.special import expit
 
-# original BiPLOM sources
-from .bipclass       import BipartiteGraph1
-from .miscellaneous  import bicmlo_from_fitnesses
-
-# ────────────────────────────────────────────────────────────────────
-# helpers for expectations
-# ────────────────────────────────────────────────────────────────────
-@njit(fastmath=True)
-def _row_two_stars(k):
-    return 0.5 * k * (k - 1)
-
-@njit(fastmath=True)
-def _prob_mat_numba(x, y, v, h_obs):
-    N, M = x.size, y.size
-    P = np.empty((N, M), dtype=np.float64)
-    for i in range(N):
-        xi = x[i]
-        vi = v[i]
-        for a in range(M):
-            t = -(xi + y[a] + vi * h_obs[a])
-            if t >= 0.0:
-                P[i, a] = 1.0 / (1.0 + np.exp(-t))
-            else:
-                et = np.exp(t)
-                P[i, a] = et / (1.0 + et)
-    return P
-
-# ────────────────────────────────────────────────────────────────────
-# main wrapper
-# ────────────────────────────────────────────────────────────────────
-def biplom_solver(A: np.ndarray,
-                  *,
-                  verbose: bool | int = False,
-                  log_every: int      = 1_000,
-                  method: str         = "newton",
-                  **solver_kw) -> dict:
-    """
-    Fit the BiPLOM-IV model on a binary bi-adjacency matrix *A*.
-
-    Parameters
-    ----------
-    A : ndarray[int]      shape (N, M), 0/1
-    verbose : bool|int    False → silent;
-                          True  → progress every `log_every` its;
-                          int   → use that int as `log_every`
-    log_every : int       interval for progress prints if verbose
-    method : str          'newton' | 'quasinewton' | 'fixed-point'
-    **solver_kw           forwarded to BipartiteGraph1.solve_tool
-
-    Returns
-    -------
-    dict  – fully compatible with Bi2SM diagnostics utilities.
-    """
-
-    A = (A > 0).astype(int)
-    N, M = A.shape
-    k_obs = A.sum(axis=1).astype(float)
-    h_obs = A.sum(axis=0).astype(float)
-
-    # ----------------------------------------------------------------
-    # 1.  Build & solve the original BiPLOM object (exp mode, IV var.)
-    # ----------------------------------------------------------------
-    G = BipartiteGraph1(biadjacency=A, V_mod=4, method=method)
-    # decide solver verbosity
-    solver_verbose = bool(verbose)
-    if isinstance(verbose, int) and verbose > 0:
-        log_every = verbose
-        solver_verbose = True
-
-    G.solve_tool(method=method,
-                 exp=True,
-                 verbose=solver_verbose,
-                 linsearch=True,
-                 full_return=False,
-                 **solver_kw)
-
-    # ----------------------------------------------------------------
-    # 2.  Collect fitnesses
-    # ----------------------------------------------------------------
-    theta_x = G.theta_x            # shape (N,)
-    theta_y = G.theta_y            # shape (M,)
-    theta_v = G.theta_V            # shape (N,)
-
-    # ----------------------------------------------------------------
-    # 3.  Probability matrix  P_{iα}
-    # ----------------------------------------------------------------
-    P = bicmlo_from_fitnesses(4, k_obs, h_obs, theta_x, theta_y, theta_v, None)
-
-    # ----------------------------------------------------------------
-    # 4.  Observed & expected statistics (same as other solvers)
-    # ----------------------------------------------------------------
-    k_exp = P.sum(axis=1)
-    h_exp = P.sum(axis=0)
-
-    row_P2 = (P ** 2).sum(axis=1)
-    col_P2 = (P ** 2).sum(axis=0)
-
-    S_i_obs = _row_two_stars(k_obs)
-    T_a_obs = _row_two_stars(h_obs)
-    S_i_exp = 0.5 * (k_exp ** 2 - row_P2)
-    T_a_exp = 0.5 * (h_exp ** 2 - col_P2)
-
-    res = dict(
-        theta_x=theta_x, theta_y=theta_y, theta_v=theta_v,
-        L_obs=k_obs.sum(), L_exp=k_exp.sum(),
-        S_obs=S_i_obs.sum(), S_exp=S_i_exp.sum(),
-        T_obs=T_a_obs.sum(), T_exp=T_a_exp.sum(),
-        k_obs=k_obs, k_exp=k_exp,
-        h_obs=h_obs, h_exp=h_exp,
-        S_i_obs=S_i_obs, S_i_exp=S_i_exp,
-        T_a_obs=T_a_obs, T_a_exp=T_a_exp,
-        constraint="BiPLOM-IV",
-        solver_steps=int(G.n_steps) if hasattr(G, "n_steps") else None,
-        best_rel_change=float(G.error) if G.error is not None else None,
-    )
-
-    # optional console feedback harmonised with other solvers
-    if verbose:
-        print(f"[BiPLOM] finished in {res['solver_steps']} iterations   "
-              f"Δ* = {res['best_rel_change']:.3e}")
-
-    return res
+from ..._checks import binary_matrix, probabilities
+from .._boundary import boundary, interior, restore
+from ._fit import fit_core
 
 
-# --------------------------------------------------------------------
-# 5.  Public helper to rebuild P quickly (numba)
-# --------------------------------------------------------------------
 def probability_matrix_from_biplom(res: dict) -> np.ndarray:
+    """Reconstruct free probabilities and restore structurally fixed dyads."""
+    eta = (
+        -res["theta_x"][:, None]
+        - res["theta_y"][None, :]
+        - res["theta_v"][:, None] * res["h_obs"]
+    )
+    return probabilities(restore(expit(eta), res.get("fixed")))
+
+
+def biplom_solver(
+    A,
+    *,
+    verbose=False,
+    log_every=1000,
+    method="newton",
+    tol=None,
+    eps=None,
+    max_steps=None,
+    regularise=None,
+    initial_guess=None,
+    print_error=False,
+):
+    """Fit BiPLOM-IV, checking degrees and mean-field overlaps in original units.
+
+    The default absolute tolerance is 1e-8. Quasi-Newton uses L-BFGS with
+    Newton refinement. The optional eps controls the relative objective
+    tolerance of L-BFGS. A failed fit raises RuntimeError.
     """
-    Return the full N×M edge-probability matrix for a BiPLOM result.
-    """
-    return _prob_mat_numba(res["theta_x"], res["theta_y"], res["theta_v"], res["h_obs"])
+    a = binary_matrix(A)
+    tol = 1e-8 if tol is None else tol
+    eps = 1e-12 if eps is None else eps
+    max_steps = 100 if max_steps is None else max_steps
+    if method not in ("newton", "quasinewton"):
+        raise ValueError("method must be newton or quasinewton.")
+    if not (0 < tol < np.inf and 0 <= eps < np.inf and max_steps >= 0):
+        raise ValueError("Invalid solver tolerance or iteration limit.")
+    if type(verbose) is int and verbose > 0:
+        log_every = verbose
+    k, h = a.sum(1, dtype=float), a.sum(0, dtype=float)
+    rows, cols = interior(a)
+    x, y, v = np.zeros_like(k), np.zeros_like(h), np.zeros_like(k)
+    steps, change = 0, 0.0
+    if rows.size:
+        x[rows], y[cols], v[rows], steps, change = fit_core(
+            a[np.ix_(rows, cols)],
+            h[cols],
+            method,
+            tol,
+            eps,
+            max_steps,
+            regularise is not False,
+            initial_guess,
+            log_every if verbose else 0,
+        )
+    res = dict(
+        theta_x=x,
+        theta_y=y,
+        theta_v=v,
+        fixed=boundary(a, rows, cols),
+        k_obs=k,
+        h_obs=h,
+        constraint="BiPLOM-IV",
+        solver_steps=int(steps),
+        best_rel_change=float(change),
+    )
+    p = probability_matrix_from_biplom(res)
+    ke, he = p.sum(1), p.sum(0)
+    vo, ve = a @ h, p @ h
+    errors = dict(
+        k=float(abs(ke - k).max()),
+        h=float(abs(he - h).max()),
+        overlap=float(abs(ve - vo).max()),
+    )
+    if print_error or verbose:
+        print(f"BiPLOM maximum absolute residuals {errors}")
+    if max(errors.values()) > tol:
+        raise RuntimeError(f"BiPLOM constraint tolerance exceeded: {errors}")
+    so, to = k * (k - 1) / 2, h * (h - 1) / 2
+    se, te = (ke**2 - (p * p).sum(1)) / 2, (he**2 - (p * p).sum(0)) / 2
+    res.update(
+        converged=True,
+        residuals=errors,
+        V_obs=vo,
+        V_mf=ve,
+        k_exp=ke,
+        h_exp=he,
+        L_obs=k.sum(),
+        L_exp=ke.sum(),
+        S_obs=so.sum(),
+        S_exp=se.sum(),
+        T_obs=to.sum(),
+        T_exp=te.sum(),
+        S_i_obs=so,
+        S_i_exp=se,
+        T_a_obs=to,
+        T_a_exp=te,
+    )
+    return res

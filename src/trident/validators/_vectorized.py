@@ -27,6 +27,8 @@ _ENGINES = ("auto", "vectorized", "loop")
 
 def resolve_engine(method: str, engine: str) -> str:
     """Return "vectorized" or "loop" for the requested method and engine."""
+    if method not in (*VECTOR_METHODS, "poibin"):
+        raise ValueError("Unknown tail probability method.")
     if engine not in _ENGINES:
         raise ValueError("engine must be one of: 'auto', 'vectorized', 'loop'.")
     if engine == "vectorized" and method not in VECTOR_METHODS:
@@ -137,8 +139,8 @@ def pvalues(v, mu, var, m3, method: str) -> np.ndarray:
         p[ok] = norm.sf(z)
         return p
     gamma = m3[ok] / sigma ** 3
-    cdf = norm.cdf(z) + gamma * (1.0 - z ** 2) * norm.pdf(z) / 6.0
-    p[ok] = 1.0 - np.clip(cdf, 0.0, 1.0)
+    tail = norm.sf(z) + gamma * (z ** 2 - 1.0) * norm.pdf(z) / 6.0
+    p[ok] = np.clip(tail, 0.0, 1.0)
     return p
 
 

@@ -29,9 +29,14 @@ res = biplom_solver(A)
 P   = probability_matrix_from_biplom(res)
 ```
 
-The BiPLOM solver returns fitted parameters and diagnostics; the exact
-structure depends on the underlying implementation, but it always
-contains the parameters required to reconstruct the probability matrix.
+BiPLOM returns `residuals` (maximum absolute errors for `k`, `h`, and
+`overlap`), `V_mf`, `V_obs`, `solver_steps` and `converged`. The default
+`tol=1e-8` applies to all three constraints. The default method is
+`newton`. The `quasinewton` option starts with L-BFGS and uses Newton
+refinement within the same `max_steps` budget. An unfinished fit raises
+`RuntimeError`. BiCM checks relative degree errors and returns
+`relative_residuals`. For both models, retain the entire result dictionary
+for reconstruction because `fixed` records deterministic dyads.
 
 ## Validators
 
@@ -65,7 +70,7 @@ Both validators accept:
 - `"poisson"`: Poisson approximation
 - `"normal"`: Gaussian approximation with continuity correction
 - `"rna"`: refined normal approximation (skewness correction)
-- `"poibin"`: Poisson-binomial via FFT
+- `"poibin"`: Poisson-binomial via direct convolution
 
 `compute_pvals(method, engine="auto")`: with the default `engine="auto"`, the methods
 `"poisson"`, `"normal"` and `"rna"` are computed for all pairs or triplets at once
